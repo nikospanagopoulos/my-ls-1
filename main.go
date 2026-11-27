@@ -26,6 +26,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "ls:", err)
 			continue
 		}
+		ls.SortEntries(entries, opts)
 		for _, entry := range entries {
 			fmt.Println(entry.Name)
 		}
