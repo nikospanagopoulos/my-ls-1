@@ -168,3 +168,25 @@ func TestJoinPath(t *testing.T) {
 		}
 	}
 }
+func TestReadEntriesPlainListingOfUnsearchableDirectory(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can examine every file")
+	}
+	dir := makeTree(t)
+	if err := os.Chmod(dir, 0o444); err != nil { // can read the names, cannot examine them
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+
+	// A plain listing only needs the names.
+	entries, err := ReadEntries(dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkNames(t, entries, "a", "b", "sub")
+
+	// -l needs the details of every entry, so it is an error.
+	if _, err := ReadEntries(dir, Options{Long: true}); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("-l: got %v, want ErrPermission", err)
+	}
+}

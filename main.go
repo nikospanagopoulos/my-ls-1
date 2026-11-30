@@ -3,32 +3,21 @@ package main
 import (
 	"fmt"
 	"os"
+	"time"
 
 	ls "my-ls-1/internal"
 )
 
-// This is a temporary version of main. For each path it prints the names
-// found by ReadEntries, one per line (no sorting yet, no headers).
-// It will be replaced by the real wiring (ls.Run) in card LS-14.
+// main only connects the ls package to the operating system: it builds the
+// Env, calls Run, writes the two texts and exits with the status.
+// This is the only place that prints and the only place that calls os.Exit.
 func main() {
-	opts, paths, err := ls.ParseArgs(os.Args[1:])
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ls:", err)
-		os.Exit(2)
-	}
-	if len(paths) == 0 {
-		paths = []string{"."}
-	}
+	env := ls.Env{Now: time.Now()}
+	out, errOut, status := ls.Run(os.Args[1:], env)
 
-	for _, path := range paths {
-		entries, err := ls.ReadEntries(path, opts)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "ls:", err)
-			continue
-		}
-		ls.SortEntries(entries, opts)
-		for _, entry := range entries {
-			fmt.Println(entry.Name)
-		}
-	}
+	// Like the real ls, the errors about the paths of the command line are
+	// seen before the listing, so the error text is written first.
+	fmt.Fprint(os.Stderr, errOut)
+	fmt.Fprint(os.Stdout, out)
+	os.Exit(status)
 }

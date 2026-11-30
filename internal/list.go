@@ -23,7 +23,7 @@ func ReadEntries(dir string, opts Options) ([]Entry, error) {
 	// "." is the directory itself and ".." is its parent.
 	if opts.All {
 		for _, name := range []string{".", ".."} {
-			entry, err := newChildEntry(dir, name)
+			entry, err := childEntry(dir, name, opts)
 			if err != nil {
 				return nil, err
 			}
@@ -36,7 +36,7 @@ func ReadEntries(dir string, opts Options) ([]Entry, error) {
 		if !opts.All && strings.HasPrefix(name, ".") {
 			continue // a hidden entry, and -a was not given
 		}
-		entry, err := newChildEntry(dir, name)
+		entry, err := childEntry(dir, name, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -44,6 +44,17 @@ func ReadEntries(dir string, opts Options) ([]Entry, error) {
 	}
 
 	return entries, nil
+}
+
+// childEntry is newChildEntry, but a plain listing (no -l and no -t) only
+// prints names, so an entry that cannot be examined (a directory that can be
+// read but not searched) still shows its name, like the real ls does.
+func childEntry(dir, name string, opts Options) (Entry, error) {
+	entry, err := newChildEntry(dir, name)
+	if err != nil && !opts.Long && !opts.ByTime {
+		return Entry{Name: name, Path: joinPath(dir, name)}, nil
+	}
+	return entry, err
 }
 
 // newChildEntry builds the Entry of the file called name inside dir.
