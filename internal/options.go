@@ -3,74 +3,123 @@ package ls
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
-// ErrInvalidOption is returned (wrapped) when an argument contains a flag
-// that the program does not know, for example "-z".
-var ErrInvalidOption = errors.New("invalid option")
+// Errors returned by ParseArgs. They are wrapped, so use errors.Is to test them.
+var (
+	// ErrInvalidOption is returned for a short flag the program does not know, e.g. "-z".
+	ErrInvalidOption = errors.New("invalid option")
+	// ErrUnrecognizedOption is returned for a long option the program does not know, e.g. "--foo".
+	ErrUnrecognizedOption = errors.New("unrecognized option")
+	// ErrInvalidArgument is returned for a bad value of an option, e.g. "--color=x".
+	ErrInvalidArgument = errors.New("invalid argument")
+)
+
+// ColorMode says when the names are colored (the --color option).
+type ColorMode int
+
+const (
+	ColorAuto   ColorMode = iota // only when the output is a terminal (the default)
+	ColorAlways                  // --color, --color=always
+	ColorNever                   // --color=never
+)
 
 // Options records which flags the user asked for.
 // A field is true when the matching flag was present.
 type Options struct {
-	Long      bool // -l: long listing format
-	Recursive bool // -R: list sub-directories recursively
-	All       bool // -a: do not hide entries that start with "."
-	Reverse   bool // -r: reverse the order
-	ByTime    bool // -t: sort by modification time, newest first
+	Long       bool      // -l: long listing format
+	Recursive  bool      // -R: list sub-directories recursively
+	All        bool      // -a: do not hide entries that start with "." (and show "." and "..")
+	AlmostAll  bool      // -A: like -a, but without "." and ".."
+	Reverse    bool      // -r: reverse the order
+	ByTime     bool      // -t: sort by modification time, newest first
+	OnePerLine bool      // -1: one name per line
+	Columns    bool      // -C: names in columns, even if the output is not a terminal
+	Color      ColorMode // --color[=WHEN]
 }
 
-// ParseArgs splits the command-line arguments (without the program name,
-// that is os.Args[1:]) into the flags and the paths.
+// ShowHidden reports whether the names that start with "." must be listed.
+func (o Options) ShowHidden() bool { return o.All || o.AlmostAll }
+
+// ShowDots reports whether the entries "." and ".." must be listed.
+func (o Options) ShowDots() bool { return o.All }
+
+// ParseArgs splits the command-line arguments into the options and the paths.
 //
-// The rules are the same as in ls:
-//   - "-lRr" is a group of flags, it means -l -R -r.
-//   - Flags may appear before, between or after the paths.
-//   - "--" ends the flags: everything after it is a path.
-//   - A single "-" is a path, not a flag.
-//   - An unknown flag returns an error that wraps ErrInvalidOption.
+// -l, -1 and -C choose the output format, and -a and -A choose what is
+// hidden: when two of them are given, the last one wins, like in ls.
 func ParseArgs(args []string) (Options, []string, error) {
 	var opts Options
 	var paths []string
-	flagsEnded := false // becomes true after "--"
+	flagsEnded := false
 
 	for _, arg := range args {
-		// After "--" everything is a path, even if it starts with "-".
 		if flagsEnded {
 			paths = append(paths, arg)
 			continue
 		}
-
-		// "--" is not a path: it only marks the end of the flags.
 		if arg == "--" {
 			flagsEnded = true
 			continue
 		}
-
-		// Not a group of flags: a normal name, an empty string, or a single "-".
 		if len(arg) < 2 || arg[0] != '-' {
 			paths = append(paths, arg)
 			continue
 		}
-
-		// A group of flags such as "-lRr": read each letter after the "-".
+		if strings.HasPrefix(arg, "--") {
+			if err := parseLongOption(arg, &opts); err != nil {
+				return Options{}, nil, err
+			}
+			continue
+		}
 		for _, letter := range arg[1:] {
 			switch letter {
 			case 'l':
-				opts.Long = true
+				opts.Long, opts.OnePerLine, opts.Columns = true, false, false
+			case '1':
+				opts.Long, opts.OnePerLine, opts.Columns = false, true, false
+			case 'C':
+				opts.Long, opts.OnePerLine, opts.Columns = false, false, true
+			case 'a':
+				opts.All, opts.AlmostAll = true, false
+			case 'A':
+				opts.All, opts.AlmostAll = false, true
 			case 'R':
 				opts.Recursive = true
-			case 'a':
-				opts.All = true
 			case 'r':
 				opts.Reverse = true
 			case 't':
 				opts.ByTime = true
 			default:
-				// Unknown letter: stop and report which one it was.
 				return Options{}, nil, fmt.Errorf("%w -- '%c'", ErrInvalidOption, letter)
 			}
 		}
 	}
-
 	return opts, paths, nil
+}
+
+// parseLongOption handles an argument that starts with "--".
+func parseLongOption(arg string, opts *Options) error {
+	name, value, hasValue := strings.Cut(arg[2:], "=")
+	if name != "color" {
+		return fmt.Errorf("%w '%s'", ErrUnrecognizedOption, arg)
+	}
+	if !hasValue {
+		opts.Color = ColorAlways // "--color" alone means "--color=always"
+		return nil
+	}
+	switch value {
+	case "always", "yes", "force":
+		opts.Color = ColorAlways
+	case "never", "no", "none":
+		opts.Color = ColorNever
+	case "auto", "tty", "if-tty":
+		opts.Color = ColorAuto
+	default:
+		return fmt.Errorf("%w '%s' for '--color'\nValid arguments are:\n"+
+			"  - 'always', 'yes', 'force'\n  - 'never', 'no', 'none'\n  - 'auto', 'tty', 'if-tty'",
+			ErrInvalidArgument, value)
+	}
+	return nil
 }

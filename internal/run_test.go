@@ -211,3 +211,217 @@ func TestReason(t *testing.T) {
 		t.Errorf("reason = %q", got)
 	}
 }
+
+// makeRecursiveTree creates, inside a new temporary directory:
+// the file a, the directories d1 (with x and sub/deep) and d2 (with y),
+// and a symbolic link called link that points to d1.
+func makeRecursiveTree(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	writeFile(t, base+"/a", "a")
+	mkdir(t, base+"/d1/sub")
+	writeFile(t, base+"/d1/x", "x")
+	writeFile(t, base+"/d1/sub/deep", "deep")
+	mkdir(t, base+"/d2")
+	writeFile(t, base+"/d2/y", "y")
+	symlink(t, "d1", base+"/link")
+	return base
+}
+
+func TestRunRecursive(t *testing.T) {
+	base := makeRecursiveTree(t)
+	want := base + ":\na\nd1\nd2\nlink\n\n" +
+		base + "/d1:\nsub\nx\n\n" +
+		base + "/d1/sub:\ndeep\n\n" +
+		base + "/d2:\ny\n"
+	check(t, []string{"-R", base}, want, "", 0)
+}
+
+func TestRunRecursiveReverse(t *testing.T) {
+	base := makeRecursiveTree(t)
+	want := base + ":\nlink\nd2\nd1\na\n\n" +
+		base + "/d2:\ny\n\n" +
+		base + "/d1:\nx\nsub\n\n" +
+		base + "/d1/sub:\ndeep\n"
+	check(t, []string{"-Rr", base}, want, "", 0)
+}
+
+func TestRunRecursiveHiddenDirectories(t *testing.T) {
+	base := t.TempDir()
+	writeFile(t, base+"/v", "v")
+	mkdir(t, base+"/.hid")
+	writeFile(t, base+"/.hid/h", "h")
+
+	// Without -a the hidden directory is not entered.
+	check(t, []string{"-R", base}, base+":\nv\n", "", 0)
+	// With -a it is, but "." and ".." never are.
+	want := base + ":\n.\n..\n.hid\nv\n\n" + base + "/.hid:\n.\n..\nh\n"
+	check(t, []string{"-Ra", base}, want, "", 0)
+}
+
+func TestRunRecursiveNoArgument(t *testing.T) {
+	dir := makeTree(t) // a, b, .hidden and an empty directory sub
+	previous, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(previous)
+
+	// The first block is called ".", and the others are "./name".
+	check(t, []string{"-R"}, ".:\na\nb\nsub\n\n./sub:\n", "", 0)
+}
+
+func TestRunRecursiveOnPaths(t *testing.T) {
+	base := makeRecursiveTree(t)
+
+	// A link typed on the command line is followed; slashes are kept as typed.
+	check(t, []string{"-R", base + "/link"}, base+"/link:\nsub\nx\n\n"+base+"/link/sub:\ndeep\n", "", 0)
+	check(t, []string{"-R", base + "/d1/"}, base+"/d1/:\nsub\nx\n\n"+base+"/d1/sub:\ndeep\n", "", 0)
+	// Extra slashes at the end are kept in the first header, but not in the next ones.
+	check(t, []string{"-R", base + "/d1//"}, base+"/d1//:\nsub\nx\n\n"+base+"/d1/sub:\ndeep\n", "", 0)
+	// A file typed next to a directory comes first.
+	check(t, []string{"-R", base + "/d2", base + "/a"}, base+"/a\n\n"+base+"/d2:\ny\n", "", 0)
+}
+
+func TestRunRecursiveLong(t *testing.T) {
+	base := makeRecursiveTree(t)
+	out, errOut, status := Run([]string{"-lR", base}, testEnv)
+	if errOut != "" || status != 0 {
+		t.Fatalf("got %q with status %d", errOut, status)
+	}
+	// One "total" line for each of the four blocks; the link is not entered.
+	if got := strings.Count(out, "total "); got != 4 {
+		t.Errorf("got %d total lines, want 4:\n%s", got, out)
+	}
+	if !strings.Contains(out, " link -> d1\n") {
+		t.Errorf("the link is missing:\n%s", out)
+	}
+}
+
+func TestRunRecursiveUnreadableSubdirectory(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read every directory")
+	}
+	base := t.TempDir()
+	mkdir(t, base+"/ok")
+	writeFile(t, base+"/ok/x", "x")
+	mkdir(t, base+"/locked")
+	if err := os.Chmod(base+"/locked", 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(base+"/locked", 0o755)
+
+	// The problem is minor (status 1) and the walk goes on with the next directory.
+	want := base + ":\nlocked\nok\n\n" + base + "/ok:\nx\n"
+	wantErr := "ls: cannot open directory '" + base + "/locked': Permission denied\n"
+	check(t, []string{"-R", base}, want, wantErr, 1)
+}
+
+func TestSubPath(t *testing.T) {
+	tests := []struct{ dir, name, want string }{
+		{"a", "b", "a/b"},
+		{"a/", "b", "a/b"},
+		{"a///", "b", "a/b"},
+		{".", "b", "./b"},
+		{"/", "b", "/b"},
+		{"/usr", "lib", "/usr/lib"},
+	}
+	for _, tc := range tests {
+		if got := subPath(tc.dir, tc.name); got != tc.want {
+			t.Errorf("subPath(%q, %q) = %q, want %q", tc.dir, tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRunOnePerLineOnTerminal(t *testing.T) {
+	dir := makeTree(t)
+	env := testEnv
+	env.Terminal = true
+	out, _, _ := Run([]string{"-1", dir}, env)
+	if !strings.Contains(out, "a\nb") && !strings.Contains(out, "\n") {
+		t.Errorf("unexpected output %q", out)
+	}
+	if strings.Contains(out, "\t") {
+		t.Errorf("-1 must not print columns: %q", out)
+	}
+}
+
+func TestRunColumnsOnTerminal(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"a", "b", "c", "d"} {
+		writeFile(t, dir+"/"+n, "")
+	}
+	env := testEnv
+	env.Terminal = true
+	env.Width = 80
+	out, _, _ := Run([]string{dir}, env)
+	if strings.Count(out, "\n") != 1 {
+		t.Errorf("four short names must fit on one line, got %q", out)
+	}
+	// A pipe (not a terminal) still gets one name per line.
+	env.Terminal = false
+	out, _, _ = Run([]string{dir}, env)
+	if strings.Count(out, "\n") != 4 {
+		t.Errorf("got %q", out)
+	}
+}
+
+func TestRunForcedColumns(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"a", "b"} {
+		writeFile(t, dir+"/"+n, "")
+	}
+	out, _, _ := Run([]string{"-C", dir}, testEnv)
+	if strings.Count(out, "\n") != 1 {
+		t.Errorf("got %q", out)
+	}
+}
+
+func TestRunAlmostAll(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir+"/.hidden", "")
+	writeFile(t, dir+"/shown", "")
+	out, _, _ := Run([]string{"-A", dir}, testEnv)
+	if out != ".hidden\nshown\n" {
+		t.Errorf("got %q", out)
+	}
+}
+
+func TestRunColors(t *testing.T) {
+	dir := t.TempDir()
+	mkdir(t, dir+"/sub")
+	writeFile(t, dir+"/file", "")
+	out, _, _ := Run([]string{"--color=always", dir}, testEnv)
+	if out != "\x1b[0m\x1b[01;34msub\x1b[0m\nfile\n" && out != "file\n\x1b[0m\x1b[01;34msub\x1b[0m\n" {
+		t.Errorf("got %q", out)
+	}
+	out, _, _ = Run([]string{"--color=never", dir}, testEnv)
+	if strings.Contains(out, "\x1b") {
+		t.Errorf("--color=never must not color: %q", out)
+	}
+	env := testEnv
+	env.Terminal = true
+	out, _, _ = Run([]string{"-1", dir}, env)
+	if !strings.Contains(out, "\x1b[") {
+		t.Errorf("auto color on a terminal must color: %q", out)
+	}
+}
+
+func TestRunLongColors(t *testing.T) {
+	dir := t.TempDir()
+	mkdir(t, dir+"/sub")
+	out, _, _ := Run([]string{"-l", "--color=always", dir}, testEnv)
+	if !strings.Contains(out, "\x1b[01;34msub\x1b[0m") {
+		t.Errorf("got %q", out)
+	}
+}
+
+func TestRunBadColorArgument(t *testing.T) {
+	_, errOut, status := Run([]string{"--color=bad"}, testEnv)
+	if status != statusSerious || !strings.Contains(errOut, "invalid argument 'bad' for '--color'") {
+		t.Errorf("status %d, error %q", status, errOut)
+	}
+}

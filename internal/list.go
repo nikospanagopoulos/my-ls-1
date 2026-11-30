@@ -1,29 +1,35 @@
 package ls
 
 import (
+	"io/fs"
 	"os"
 	"strings"
 )
 
 // ReadEntries returns the entries of the directory at dir.
 //
-// Names that start with "." are hidden, unless opts.All is set. With opts.All
-// the entries "." and ".." are added as well, because os.ReadDir does not
-// return them. Symbolic links are described as links, they are never followed.
+// Names that start with "." are hidden, unless opts says otherwise (-a, -A).
+// With -a the entries "." and ".." are added as well, because os.ReadDir does
+// not return them. Symbolic links are described as links, never followed.
+//
+// details tells if the entries need all their information (size, time, owner,
+// permissions...), which costs one system call for each entry. When it is
+// false, only the name and the type of the file are filled, and these come
+// for free with the directory itself: this is what makes a plain "ls -R" fast.
 //
 // The entries are not sorted here: ordering is the job of the caller.
-func ReadEntries(dir string, opts Options) ([]Entry, error) {
+func ReadEntries(dir string, opts Options, details bool) ([]Entry, error) {
 	dirEntries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 
-	var entries []Entry
+	entries := make([]Entry, 0, len(dirEntries)+2)
 
 	// "." is the directory itself and ".." is its parent.
-	if opts.All {
+	if opts.ShowDots() {
 		for _, name := range []string{".", ".."} {
-			entry, err := childEntry(dir, name, opts)
+			entry, err := newEntry(dir, name, fs.ModeDir, details)
 			if err != nil {
 				return nil, err
 			}
@@ -33,10 +39,10 @@ func ReadEntries(dir string, opts Options) ([]Entry, error) {
 
 	for _, dirEntry := range dirEntries {
 		name := dirEntry.Name()
-		if !opts.All && strings.HasPrefix(name, ".") {
-			continue // a hidden entry, and -a was not given
+		if !opts.ShowHidden() && strings.HasPrefix(name, ".") {
+			continue // a hidden entry, and neither -a nor -A was given
 		}
-		entry, err := childEntry(dir, name, opts)
+		entry, err := newEntry(dir, name, dirEntry.Type(), details)
 		if err != nil {
 			return nil, err
 		}
@@ -46,20 +52,13 @@ func ReadEntries(dir string, opts Options) ([]Entry, error) {
 	return entries, nil
 }
 
-// childEntry is newChildEntry, but a plain listing (no -l and no -t) only
-// prints names, so an entry that cannot be examined (a directory that can be
-// read but not searched) still shows its name, like the real ls does.
-func childEntry(dir, name string, opts Options) (Entry, error) {
-	entry, err := newChildEntry(dir, name)
-	if err != nil && !opts.Long && !opts.ByTime {
-		return Entry{Name: name, Path: joinPath(dir, name)}, nil
-	}
-	return entry, err
-}
-
-// newChildEntry builds the Entry of the file called name inside dir.
+// newEntry builds the Entry of the file called name inside dir.
 // Name is the short name (what ls prints), Path leads to the file.
-func newChildEntry(dir, name string) (Entry, error) {
+// kind is the type of the file as the directory itself reports it.
+func newEntry(dir, name string, kind fs.FileMode, details bool) (Entry, error) {
+	if !details {
+		return Entry{Name: name, Path: joinPath(dir, name), Mode: kind}, nil
+	}
 	entry, err := NewEntryFromPath(joinPath(dir, name), false)
 	if err != nil {
 		return Entry{}, err

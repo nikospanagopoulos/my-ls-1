@@ -42,7 +42,7 @@ func checkNames(t *testing.T, entries []Entry, want ...string) {
 }
 
 func TestReadEntriesHidesDotFiles(t *testing.T) {
-	entries, err := ReadEntries(makeTree(t), Options{})
+	entries, err := ReadEntries(makeTree(t), Options{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestReadEntriesHidesDotFiles(t *testing.T) {
 
 func TestReadEntriesAll(t *testing.T) {
 	dir := makeTree(t)
-	entries, err := ReadEntries(dir, Options{All: true})
+	entries, err := ReadEntries(dir, Options{All: true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestReadEntriesAll(t *testing.T) {
 
 func TestReadEntriesNameAndPath(t *testing.T) {
 	dir := makeTree(t)
-	entries, err := ReadEntries(dir, Options{})
+	entries, err := ReadEntries(dir, Options{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,13 +82,13 @@ func TestReadEntriesNameAndPath(t *testing.T) {
 func TestReadEntriesEmptyDirectory(t *testing.T) {
 	dir := t.TempDir()
 
-	entries, err := ReadEntries(dir, Options{})
+	entries, err := ReadEntries(dir, Options{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkNames(t, entries)
 
-	entries, err = ReadEntries(dir, Options{All: true})
+	entries, err = ReadEntries(dir, Options{All: true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestReadEntriesOnlyHiddenFiles(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir+"/.one", "1")
 
-	entries, err := ReadEntries(dir, Options{})
+	entries, err := ReadEntries(dir, Options{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestReadEntriesDoesNotFollowLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries, err := ReadEntries(dir, Options{})
+	entries, err := ReadEntries(dir, Options{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,10 +130,10 @@ func TestReadEntriesDoesNotFollowLinks(t *testing.T) {
 func TestReadEntriesErrors(t *testing.T) {
 	dir := makeTree(t)
 
-	if _, err := ReadEntries(dir+"/nothing", Options{}); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := ReadEntries(dir+"/nothing", Options{}, true); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("missing directory: got %v, want ErrNotExist", err)
 	}
-	if _, err := ReadEntries(dir+"/a", Options{}); !errors.Is(err, syscall.ENOTDIR) {
+	if _, err := ReadEntries(dir+"/a", Options{}, true); !errors.Is(err, syscall.ENOTDIR) {
 		t.Errorf("a file instead of a directory: got %v, want ENOTDIR", err)
 	}
 }
@@ -148,7 +148,7 @@ func TestReadEntriesPermissionDenied(t *testing.T) {
 	}
 	defer os.Chmod(dir, 0o755) // so the temporary directory can be removed
 
-	if _, err := ReadEntries(dir, Options{}); !errors.Is(err, fs.ErrPermission) {
+	if _, err := ReadEntries(dir, Options{}, true); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("got %v, want ErrPermission", err)
 	}
 }
@@ -168,6 +168,7 @@ func TestJoinPath(t *testing.T) {
 		}
 	}
 }
+
 func TestReadEntriesPlainListingOfUnsearchableDirectory(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root can examine every file")
@@ -179,14 +180,14 @@ func TestReadEntriesPlainListingOfUnsearchableDirectory(t *testing.T) {
 	defer os.Chmod(dir, 0o755)
 
 	// A plain listing only needs the names.
-	entries, err := ReadEntries(dir, Options{})
+	entries, err := ReadEntries(dir, Options{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkNames(t, entries, "a", "b", "sub")
 
 	// -l needs the details of every entry, so it is an error.
-	if _, err := ReadEntries(dir, Options{Long: true}); !errors.Is(err, fs.ErrPermission) {
+	if _, err := ReadEntries(dir, Options{Long: true}, true); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("-l: got %v, want ErrPermission", err)
 	}
 }

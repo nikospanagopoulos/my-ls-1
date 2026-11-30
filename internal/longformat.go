@@ -132,10 +132,16 @@ func FormatLongLines(entries []Entry, names *Names, now time.Time) []string {
 // files typed on the command line: the real ls measures them together with
 // the directories typed next to them, so we do the same.
 func formatLongLines(entries, measured []Entry, names *Names, now time.Time) []string {
+	return formatStyledLines(entries, measured, names, now, nil)
+}
+
+// formatStyledLines is formatLongLines with colors: style writes the names
+// (a nil style writes them plain).
+func formatStyledLines(entries, measured []Entry, names *Names, now time.Time, style *styler) []string {
 	l := measureLayout(measured, names)
 	lines := make([]string, len(entries))
 	for i, entry := range entries {
-		lines[i] = formatLongLine(entry, names.User(entry.UID), names.Group(entry.GID), l, now)
+		lines[i] = formatLongLine(entry, names.User(entry.UID), names.Group(entry.GID), l, now, style)
 	}
 	return lines
 }
@@ -171,7 +177,7 @@ func measureLayout(entries []Entry, names *Names) layout {
 }
 
 // formatLongLine builds the line of one entry, using the column widths in l.
-func formatLongLine(entry Entry, owner, group string, l layout, now time.Time) string {
+func formatLongLine(entry Entry, owner, group string, l layout, now time.Time, style *styler) string {
 	var size string
 	if isDevice(entry.Mode) {
 		size = padLeft(strconv.FormatUint(major(entry.Rdev), 10), l.major) + ", " +
@@ -180,9 +186,9 @@ func formatLongLine(entry Entry, owner, group string, l layout, now time.Time) s
 		size = padLeft(strconv.FormatInt(entry.Size, 10), l.size)
 	}
 
-	name := entry.Name
+	name := style.name(entry)
 	if entry.Mode&fs.ModeSymlink != 0 {
-		name += " -> " + entry.LinkTarget
+		name += " -> " + style.target(entry)
 	}
 
 	var b strings.Builder

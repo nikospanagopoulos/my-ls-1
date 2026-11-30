@@ -10,7 +10,10 @@ import (
 // Env holds what the program needs to know about the outside world.
 // It is passed in, so that tests can control it.
 type Env struct {
-	Now time.Time // the current time, used by the six-month rule of -l
+	Now      time.Time // the current time, used by the six-month rule of -l
+	Terminal bool      // is the standard output a terminal? (columns and colors depend on it)
+	Width    int       // the width of the screen; 0 means "unknown", and 80 is used
+	LSColors string    // the value of the LS_COLORS environment variable
 }
 
 // The exit statuses of ls.
@@ -31,6 +34,9 @@ func Run(args []string, env Env) (out string, errOut string, status int) {
 	}
 
 	r := &runner{opts: opts, env: env, names: NewNames()}
+	if opts.Color == ColorAlways || (opts.Color == ColorAuto && env.Terminal) {
+		r.style = newStyler(env.LSColors)
+	}
 	r.run(paths)
 	return r.out.String(), r.errOut.String(), r.status
 }
@@ -39,7 +45,8 @@ func Run(args []string, env Env) (out string, errOut string, status int) {
 type runner struct {
 	opts         Options
 	env          Env
-	names        *Names // user and group names, remembered during the run
+	names        *Names  // user and group names, remembered during the run
+	style        *styler // writes the colors; nil when the output is not colored
 	out          strings.Builder
 	errOut       strings.Builder
 	status       int
@@ -79,10 +86,11 @@ func (r *runner) run(paths []string) {
 		}
 	}
 
-	// The "dir:" headers are needed when there is more than one path.
-	header := len(paths) > 1
+	// The "dir:" headers are needed when there is more than one path, and
+	// always with -R, because the blocks of the sub-directories need them.
+	header := len(paths) > 1 || r.opts.Recursive
 	for _, dir := range dirs {
-		r.listDir(dir.Path, header)
+		r.listDir(dir.Path, header, true)
 	}
 }
 
@@ -100,11 +108,14 @@ func (r *runner) statOperand(path string) (Entry, error) {
 	return NewEntryFromPath(path, false)
 }
 
-// listDir writes the block of one directory, with its header if asked.
-func (r *runner) listDir(path string, header bool) {
-	entries, err := ReadEntries(path, r.opts)
+// listDir writes the block of one directory, with its header if asked, and
+// with -R the blocks of all its sub-directories after it.
+// commandLine is true for a directory typed by the user, false for one found
+// by -R: a problem with the first one is more serious.
+func (r *runner) listDir(path string, header, commandLine bool) {
+	entries, err := ReadEntries(path, r.opts, r.needsDetails())
 	if err != nil {
-		r.reportDirError(path, err)
+		r.reportDirError(path, err, commandLine)
 		return
 	}
 	SortEntries(entries, r.opts)
@@ -117,40 +128,92 @@ func (r *runner) listDir(path string, header bool) {
 		r.out.WriteString(path + ":\n")
 	}
 	r.out.WriteString(r.render(entries, entries, true))
+
+	if !r.opts.Recursive {
+		return
+	}
+	// Enter the sub-directories in the order of the listing. IsDir is false
+	// for a symbolic link, so links are never followed (no endless loops).
+	// "." and ".." are in the list with -a, but they are never entered.
+	for _, entry := range entries {
+		if entry.Mode.IsDir() && entry.Name != "." && entry.Name != ".." {
+			r.listDir(subPath(path, entry.Name), true, false)
+		}
+	}
+}
+
+// subPath returns the path of a sub-directory found by -R. Like the real ls,
+// it removes the slashes at the end of the parent before adding its own:
+// "a//" and "sub" give "a/sub", and "." and "sub" give "./sub".
+func subPath(dir, name string) string {
+	return strings.TrimRight(dir, "/") + "/" + name
 }
 
 // reportDirError turns the error of ReadEntries into the message of ls.
-func (r *runner) reportDirError(path string, err error) {
+func (r *runner) reportDirError(path string, err error, commandLine bool) {
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) && pathErr.Op == "lstat" {
 		// The directory was read, but one entry inside it could not be examined.
 		r.fail(statusMinor, "cannot access '"+pathErr.Path+"': "+reason(err))
 		return
 	}
-	r.fail(statusSerious, "cannot open directory '"+path+"': "+reason(err))
+	status := statusMinor
+	if commandLine {
+		status = statusSerious
+	}
+	r.fail(status, "cannot open directory '"+path+"': "+reason(err))
+}
+
+// needsDetails reports whether the entries must be examined one by one
+// (one system call each). It is needed to print or sort by anything but the
+// name, and to choose a color (the color depends on the permissions).
+func (r *runner) needsDetails() bool {
+	return r.opts.Long || r.opts.ByTime || r.style != nil
 }
 
 // render returns the text of a list of entries: one name per line, or the
 // long format with -l (the columns are measured on measured). withTotal adds
 // the "total" line of a directory listing.
 func (r *runner) render(entries, measured []Entry, withTotal bool) string {
-	var b strings.Builder
 	if r.opts.Long {
+		var b strings.Builder
 		if withTotal {
 			b.WriteString(TotalLine(entries))
 			b.WriteByte('\n')
 		}
-		for _, line := range formatLongLines(entries, measured, r.names, r.env.Now) {
+		for _, line := range formatStyledLines(entries, measured, r.names, r.env.Now, r.style) {
 			b.WriteString(line)
 			b.WriteByte('\n')
 		}
 		return b.String()
 	}
+
+	// Without -l, ls writes the names in columns when it writes to a
+	// terminal, unless -1 asks for one name per line (-C asks for columns anywhere).
+	if r.opts.Columns || (r.env.Terminal && !r.opts.OnePerLine) {
+		widths := make([]int, len(entries))
+		for i, entry := range entries {
+			widths[i] = displayWidth(entry.Name)
+		}
+		width := r.env.Width
+		if width <= 0 {
+			width = 80
+		}
+		return formatColumns(widths, func(i int) string { return r.style.name(entries[i]) }, width)
+	}
+
+	var b strings.Builder
 	for _, entry := range entries {
-		b.WriteString(entry.Name)
+		b.WriteString(r.style.name(entry))
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// displayWidth returns the number of characters of a name on the screen.
+// Like ls in a UTF-8 locale, every character counts as one column.
+func displayWidth(name string) int {
+	return len([]rune(name))
 }
 
 // fail records an error message for the standard error and raises the status.
