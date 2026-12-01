@@ -14,6 +14,7 @@ type Env struct {
 	Terminal bool      // is the standard output a terminal? (columns and colors depend on it)
 	Width    int       // the width of the screen; 0 means "unknown", and 80 is used
 	LSColors string    // the value of the LS_COLORS environment variable
+	UTF8     bool      // does the locale use UTF-8? (which characters can be printed as they are)
 }
 
 // The exit statuses of ls.
@@ -37,6 +38,10 @@ func Run(args []string, env Env) (out string, errOut string, status int) {
 	if opts.Color == ColorAlways || (opts.Color == ColorAuto && env.Terminal) {
 		r.style = newStyler(env.LSColors)
 	}
+	// Like ls, the names get quotes when they are written to a terminal.
+	if env.Terminal {
+		r.quote = &quoter{utf8: env.UTF8}
+	}
 	r.run(paths)
 	return r.out.String(), r.errOut.String(), r.status
 }
@@ -47,6 +52,7 @@ type runner struct {
 	env          Env
 	names        *Names  // user and group names, remembered during the run
 	style        *styler // writes the colors; nil when the output is not colored
+	quote        *quoter // puts quotes around the names; nil when the output is not a terminal
 	out          strings.Builder
 	errOut       strings.Builder
 	status       int
@@ -125,7 +131,7 @@ func (r *runner) listDir(path string, header, commandLine bool) {
 			r.out.WriteString("\n") // a blank line between two blocks
 		}
 		r.blockPrinted = true
-		r.out.WriteString(path + ":\n")
+		r.out.WriteString(r.quote.quote(path) + ":\n")
 	}
 	r.out.WriteString(r.render(entries, entries, true))
 
@@ -181,7 +187,7 @@ func (r *runner) render(entries, measured []Entry, withTotal bool) string {
 			b.WriteString(totalLine(entries, r.opts.Human))
 			b.WriteByte('\n')
 		}
-		for _, line := range formatStyledLines(entries, measured, r.names, r.env.Now, r.style, r.opts.Human) {
+		for _, line := range formatStyledLines(entries, measured, r.names, r.env.Now, r.style, r.quote, r.opts.Human) {
 			b.WriteString(line)
 			b.WriteByte('\n')
 		}
@@ -191,20 +197,37 @@ func (r *runner) render(entries, measured []Entry, withTotal bool) string {
 	// Without -l, ls writes the names in columns when it writes to a
 	// terminal, unless -1 asks for one name per line (-C asks for columns anywhere).
 	if r.opts.Columns || (r.env.Terminal && !r.opts.OnePerLine) {
+		// In columns, when some names have quotes, the other ones get a
+		// space before them, and this space counts in their width.
+		align := r.quote.someQuoted(measured)
+		quoted := make([]string, len(entries))
 		widths := make([]int, len(entries))
 		for i, entry := range entries {
-			widths[i] = displayWidth(entry.Name)
+			quoted[i] = r.quote.quote(entry.Name)
+			widths[i] = displayWidth(quoted[i])
+			if align && quoted[i] == entry.Name {
+				widths[i]++
+			}
 		}
 		width := r.env.Width
 		if width <= 0 {
 			width = 80
 		}
-		return formatColumns(widths, func(i int) string { return r.style.name(entries[i]) }, width)
+		// The text is made when it is printed: the first color of the
+		// output must be the first one on the screen.
+		text := func(i int) string {
+			if align && quoted[i] == entries[i].Name {
+				return " " + r.style.paint(entries[i], quoted[i])
+			}
+			return r.style.paint(entries[i], quoted[i])
+		}
+		return formatColumns(widths, text, width)
 	}
 
+	// One name per line: quotes, but no space for the alignment, like ls.
 	var b strings.Builder
 	for _, entry := range entries {
-		b.WriteString(r.style.name(entry))
+		b.WriteString(r.style.paint(entry, r.quote.quote(entry.Name)))
 		b.WriteByte('\n')
 	}
 	return b.String()

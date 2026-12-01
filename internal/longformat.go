@@ -134,9 +134,10 @@ func sizeText(entry Entry, human bool) string {
 
 // layout holds the width of each column of a long listing.
 type layout struct {
-	nlink, owner, group int // widths of the link count, owner and group
-	size                int // width of the size column
-	major, minor        int // widths of the two numbers of a device
+	nlink, owner, group int  // widths of the link count, owner and group
+	size                int  // width of the size column
+	major, minor        int  // widths of the two numbers of a device
+	alignQuotes         bool // some names have quotes: the others get a space before them
 }
 
 // FormatLongLines returns one line for each entry, with all the columns
@@ -150,16 +151,18 @@ func FormatLongLines(entries []Entry, names *Names, now time.Time) []string {
 // files typed on the command line: the real ls measures them together with
 // the directories typed next to them, so we do the same.
 func formatLongLines(entries, measured []Entry, names *Names, now time.Time) []string {
-	return formatStyledLines(entries, measured, names, now, nil, false)
+	return formatStyledLines(entries, measured, names, now, nil, nil, false)
 }
 
-// formatStyledLines is formatLongLines with colors: style writes the names
-// (a nil style writes them plain), and human chooses the sizes of -h.
-func formatStyledLines(entries, measured []Entry, names *Names, now time.Time, style *styler, human bool) []string {
+// formatStyledLines is formatLongLines with colors and quotes: style writes
+// the names (a nil style writes them plain), q puts the quotes of the
+// terminal (a nil q puts none), and human chooses the sizes of -h.
+func formatStyledLines(entries, measured []Entry, names *Names, now time.Time, style *styler, q *quoter, human bool) []string {
 	l := measureLayout(measured, names, human)
+	l.alignQuotes = q.someQuoted(measured)
 	lines := make([]string, len(entries))
 	for i, entry := range entries {
-		lines[i] = formatLongLine(entry, names.User(entry.UID), names.Group(entry.GID), l, now, style, human)
+		lines[i] = formatLongLine(entry, names.User(entry.UID), names.Group(entry.GID), l, now, style, q, human)
 	}
 	return lines
 }
@@ -195,7 +198,7 @@ func measureLayout(entries []Entry, names *Names, human bool) layout {
 }
 
 // formatLongLine builds the line of one entry, using the column widths in l.
-func formatLongLine(entry Entry, owner, group string, l layout, now time.Time, style *styler, human bool) string {
+func formatLongLine(entry Entry, owner, group string, l layout, now time.Time, style *styler, q *quoter, human bool) string {
 	var size string
 	if isDevice(entry.Mode) {
 		size = padLeft(strconv.FormatUint(major(entry.Rdev), 10), l.major) + ", " +
@@ -204,9 +207,12 @@ func formatLongLine(entry Entry, owner, group string, l layout, now time.Time, s
 		size = padLeft(sizeText(entry, human), l.size)
 	}
 
-	name := style.name(entry)
+	name := style.paint(entry, q.quote(entry.Name))
+	if l.alignQuotes && !q.isQuoted(entry.Name) {
+		name = " " + name // the space goes before the color, like in ls
+	}
 	if entry.Mode&fs.ModeSymlink != 0 {
-		name += " -> " + style.target(entry)
+		name += " -> " + style.paintTarget(entry, q.quote(entry.LinkTarget))
 	}
 
 	var b strings.Builder

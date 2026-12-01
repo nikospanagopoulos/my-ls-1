@@ -16,6 +16,7 @@ func main() {
 	env := ls.Env{
 		Now:      time.Now(),
 		LSColors: os.Getenv("LS_COLORS"),
+		UTF8:     ls.IsUTF8Locale(os.Getenv("LC_ALL"), os.Getenv("LC_CTYPE"), os.Getenv("LANG")),
 	}
 	if info, err := os.Stdout.Stat(); err == nil {
 		env.Terminal = ls.IsTerminal(info)

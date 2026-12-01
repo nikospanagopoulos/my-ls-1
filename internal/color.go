@@ -166,16 +166,28 @@ func newStyler(lsColors string) *styler {
 
 // name returns the name of entry, with the escape codes of its color.
 func (s *styler) name(entry Entry) string {
+	return s.paint(entry, entry.Name)
+}
+
+// paint returns text (the name of entry, maybe with quotes) with the escape
+// codes of the color of entry.
+func (s *styler) paint(entry Entry, text string) string {
 	if s == nil {
-		return entry.Name
+		return text
 	}
-	return s.wrap(entry.Name, s.pal.codeForEntry(entry))
+	return s.wrap(text, s.pal.codeForEntry(entry))
 }
 
 // target returns the target of a symbolic link, printed after "->" in the long format.
 func (s *styler) target(entry Entry) string {
+	return s.paintTarget(entry, entry.LinkTarget)
+}
+
+// paintTarget returns text (the target of the link entry, maybe with quotes)
+// with the escape codes of its color.
+func (s *styler) paintTarget(entry Entry, text string) string {
 	if s == nil || !s.pal.colorsTargets() {
-		return entry.LinkTarget
+		return text
 	}
 	info, err := os.Stat(entry.Path)
 	if err != nil {
@@ -183,9 +195,9 @@ func (s *styler) target(entry Entry) string {
 		if !isColored(code) {
 			code = s.pal.codes["mi"]
 		}
-		return s.wrap(entry.LinkTarget, code)
+		return s.wrap(text, code)
 	}
-	return s.wrap(entry.LinkTarget, s.pal.codeFor(entry.LinkTarget, info.Mode(), readSys(info).nlink))
+	return s.wrap(text, s.pal.codeFor(entry.LinkTarget, info.Mode(), readSys(info).nlink))
 }
 
 // wrap puts text between the escape code that starts a color and the one that
