@@ -36,6 +36,7 @@ type Options struct {
 	ByTime     bool      // -t: sort by modification time, newest first
 	OnePerLine bool      // -1: one name per line
 	Columns    bool      // -C: names in columns, even if the output is not a terminal
+	Human      bool      // -h: sizes like 1.5K, 12M (with -l)
 	Color      ColorMode // --color[=WHEN]
 }
 
@@ -85,6 +86,8 @@ func ParseArgs(args []string) (Options, []string, error) {
 				opts.All, opts.AlmostAll = true, false
 			case 'A':
 				opts.All, opts.AlmostAll = false, true
+			case 'h':
+				opts.Human = true
 			case 'R':
 				opts.Recursive = true
 			case 'r':

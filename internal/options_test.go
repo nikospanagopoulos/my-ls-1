@@ -23,6 +23,8 @@ func TestParseArgs(t *testing.T) {
 		{"lone dash is a path", []string{"-"}, Options{}, []string{"-"}},
 		{"-1", []string{"-1"}, Options{OnePerLine: true}, nil},
 		{"-C", []string{"-C"}, Options{Columns: true}, nil},
+		{"-h", []string{"-h"}, Options{Human: true}, nil},
+		{"-lh", []string{"-lh"}, Options{Long: true, Human: true}, nil},
 		{"-A", []string{"-A"}, Options{AlmostAll: true}, nil},
 		{"last of -a -A wins (A)", []string{"-aA"}, Options{AlmostAll: true}, nil},
 		{"last of -A -a wins (a)", []string{"-Aa"}, Options{All: true}, nil},

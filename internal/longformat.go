@@ -111,7 +111,25 @@ func TotalBlocks(entries []Entry) int64 {
 
 // TotalLine returns the first line of a long listing, e.g. "total 24".
 func TotalLine(entries []Entry) string {
-	return "total " + strconv.FormatInt(TotalBlocks(entries), 10)
+	return totalLine(entries, false)
+}
+
+// totalLine is TotalLine with the choice of -h: the number of blocks of 1024
+// bytes is then written like a size ("total 4.0K").
+func totalLine(entries []Entry, human bool) string {
+	blocks := TotalBlocks(entries)
+	if human {
+		return "total " + humanSize(blocks*1024)
+	}
+	return "total " + strconv.FormatInt(blocks, 10)
+}
+
+// sizeText returns the size of an entry as it is printed, in bytes or with -h.
+func sizeText(entry Entry, human bool) string {
+	if human {
+		return humanSize(entry.Size)
+	}
+	return strconv.FormatInt(entry.Size, 10)
 }
 
 // layout holds the width of each column of a long listing.
@@ -132,22 +150,22 @@ func FormatLongLines(entries []Entry, names *Names, now time.Time) []string {
 // files typed on the command line: the real ls measures them together with
 // the directories typed next to them, so we do the same.
 func formatLongLines(entries, measured []Entry, names *Names, now time.Time) []string {
-	return formatStyledLines(entries, measured, names, now, nil)
+	return formatStyledLines(entries, measured, names, now, nil, false)
 }
 
 // formatStyledLines is formatLongLines with colors: style writes the names
-// (a nil style writes them plain).
-func formatStyledLines(entries, measured []Entry, names *Names, now time.Time, style *styler) []string {
-	l := measureLayout(measured, names)
+// (a nil style writes them plain), and human chooses the sizes of -h.
+func formatStyledLines(entries, measured []Entry, names *Names, now time.Time, style *styler, human bool) []string {
+	l := measureLayout(measured, names, human)
 	lines := make([]string, len(entries))
 	for i, entry := range entries {
-		lines[i] = formatLongLine(entry, names.User(entry.UID), names.Group(entry.GID), l, now, style)
+		lines[i] = formatLongLine(entry, names.User(entry.UID), names.Group(entry.GID), l, now, style, human)
 	}
 	return lines
 }
 
 // measureLayout finds the width of every column needed to show entries.
-func measureLayout(entries []Entry, names *Names) layout {
+func measureLayout(entries []Entry, names *Names, human bool) layout {
 	var l layout
 	hasDevice := false
 	for _, entry := range entries {
@@ -160,7 +178,7 @@ func measureLayout(entries []Entry, names *Names) layout {
 			l.major = max(l.major, len(strconv.FormatUint(major(entry.Rdev), 10)))
 			l.minor = max(l.minor, len(strconv.FormatUint(minor(entry.Rdev), 10)))
 		} else {
-			l.size = max(l.size, len(strconv.FormatInt(entry.Size, 10)))
+			l.size = max(l.size, len(sizeText(entry, human)))
 		}
 	}
 	// A device shows "major, minor" in the size column. That column must be
@@ -177,13 +195,13 @@ func measureLayout(entries []Entry, names *Names) layout {
 }
 
 // formatLongLine builds the line of one entry, using the column widths in l.
-func formatLongLine(entry Entry, owner, group string, l layout, now time.Time, style *styler) string {
+func formatLongLine(entry Entry, owner, group string, l layout, now time.Time, style *styler, human bool) string {
 	var size string
 	if isDevice(entry.Mode) {
 		size = padLeft(strconv.FormatUint(major(entry.Rdev), 10), l.major) + ", " +
 			padLeft(strconv.FormatUint(minor(entry.Rdev), 10), l.minor)
 	} else {
-		size = padLeft(strconv.FormatInt(entry.Size, 10), l.size)
+		size = padLeft(sizeText(entry, human), l.size)
 	}
 
 	name := style.name(entry)

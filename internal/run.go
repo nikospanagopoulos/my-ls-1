@@ -178,10 +178,10 @@ func (r *runner) render(entries, measured []Entry, withTotal bool) string {
 	if r.opts.Long {
 		var b strings.Builder
 		if withTotal {
-			b.WriteString(TotalLine(entries))
+			b.WriteString(totalLine(entries, r.opts.Human))
 			b.WriteByte('\n')
 		}
-		for _, line := range formatStyledLines(entries, measured, r.names, r.env.Now, r.style) {
+		for _, line := range formatStyledLines(entries, measured, r.names, r.env.Now, r.style, r.opts.Human) {
 			b.WriteString(line)
 			b.WriteByte('\n')
 		}
